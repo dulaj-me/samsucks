@@ -29,8 +29,14 @@ export function registerKeys() {
   }
 }
 
+// Leaving lands on the tv-home launcher when it's installed, not on Samsung Home.
+const LAUNCHER = 'HomeScrn01.Home';
+
 export function exitApp() {
-  try { tizen.application.getCurrentApplication().exit(); } catch (e) { window.close(); }
+  const exit = () => {
+    try { tizen.application.getCurrentApplication().exit(); } catch (e) { window.close(); }
+  };
+  try { tizen.application.launch(LAUNCHER, exit, exit); } catch (e) { exit(); }
 }
 
 export function deviceInfo() {
