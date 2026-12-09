@@ -39,6 +39,9 @@ by rfaile313.
   profile. Kinescope draws Blu-ray image subtitles (PGS) on 4K titles itself, so the video
   is never re-encoded for them. At the end of an episode, an **up-next card** counts down
   to the next one. Watch progress syncs back to Plex.
+  While you seek, a thumbnail of the new position shows above the time if the server has
+  preview thumbnails (BIF), from Plex's "Generate video preview thumbnails" setting or an
+  external generator.
 - **Hold OK** on any title for its menu: play it, mark it watched or unwatched, or
   **remove it from Continue Watching**.
 - **Search.** Results appear as you type, on the on-screen keyboard or the TV's own.

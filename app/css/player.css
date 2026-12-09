@@ -28,14 +28,29 @@
   position: absolute; left: -14px; top: -10px; width: 28px; height: 28px; border-radius: 14px;
   background: var(--text); box-shadow: var(--knob); will-change: transform;
 }
-/* The knob marks focus on the bar, so it steps aside while a button has it, unless a 10s pill is seeking. */
-.osd-buttons:not(.seeking) .osd-knob { opacity: 0; }
+/* The knob marks focus on the bar, so it steps aside while a button has it, unless a 10s pill is
+   seeking or a paused seek's thumbnail hangs from it. */
+.osd-buttons:not(.seeking):not(.held) .osd-knob { opacity: 0; }
 .osd-seek {
   display: none; position: absolute; bottom: 40px; left: 14px; height: 44px; padding: 0 18px;
   transform: translateX(-50%); border-radius: 22px; background: var(--text); color: var(--on-text);
   font: 560 23px/44px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.seeking .osd-seek { display: block; }
+.seeking .osd-seek, .held .osd-seek { display: block; }
+/* The seek target's thumbnail, 12 px above the pill. Laid out only while it holds a frame, during a
+   seek or while paused after one. */
+.osd-preview {
+  display: none; position: absolute; left: 0; bottom: 86px; width: 400px;
+  border-radius: var(--r-tile); background: var(--ink); box-shadow: var(--float); will-change: transform;
+}
+.seeking .osd-preview.on, .held .osd-preview.on { display: block; }
+/* Stretched to the box, which has the file's display aspect: that also unsqueezes anamorphic frames. */
+.osd-preview img { display: block; width: 100%; height: 100%; border-radius: inherit; }
+/* Drawn over the frame, so a dark one keeps its edge. */
+.osd-preview::after {
+  content: ''; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  border-radius: inherit; box-shadow: inset 0 0 0 2px var(--hair);
+}
 /* The bottom scrim is about half dark here; a static shadow keeps the times legible on bright frames. */
 .osd-times {
   position: absolute; left: 96px; top: 900px; width: 1728px; display: flex; justify-content: space-between;
