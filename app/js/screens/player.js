@@ -207,8 +207,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // The last committed target. A seek lands on the keyframe before it, so a step from where it
   // landed could fall short of the next keyframe and land in the same place again.
   let committed = null;
-  // Play/pause was pressed while a seek was pending, so its commit keeps that state.
-  let pauseTouched = false;
   let osdTimer = 0;
   let timelineTimer = 0;
   let subTimer = 0;
@@ -357,6 +355,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function setPaused(p) {
     paused = p;
     toggleClass(el, 'paused', p);
+    if (!p) {
+      toggleClass(el, 'held', false);
+      if (seekTarget == null) preview.end();
+    }
     if (playBtn._paused === p) return;
     playBtn._paused = p;
     playBtn.innerHTML = p ? icons.play : icons.pause;
@@ -690,7 +692,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   function togglePause() {
     if (!started) return;
-    if (seekTarget != null || seekLanding != null) pauseTouched = true;
     if (paused) {
       setPaused(false);
       showOsd();
@@ -708,7 +709,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // fixed: a 10s pill's step, which leaves focus on the pill. Arrows speed up and focus the bar.
   function seekBy(dir, fixed) {
     if (!started && seekLanding == null) return;
-    if (seekTarget == null && seekLanding == null) pauseTouched = false;
     const now = Date.now();
     seekCount = now - lastSeekAt < 700 ? seekCount + 1 : 0;
     lastSeekAt = now;
@@ -725,17 +725,20 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     seekTimer = setTimeout(commitSeek, SEEK_COMMIT_MS);
   }
 
-  async function commitSeek() {
+  // A seek keeps the play state. resume: Play was pressed while it was pending.
+  async function commitSeek(resume = false) {
     clearTimeout(seekTimer);
     if (seekTarget == null) return;
     // One seek at a time: a newer target waits for the one in flight to land.
-    if (seekLanding != null) { seekTimer = setTimeout(commitSeek, SEEK_COMMIT_MS); return; }
+    if (seekLanding != null) { seekTimer = setTimeout(() => commitSeek(resume), SEEK_COMMIT_MS); return; }
     const target = seekTarget;
     seekTarget = null;
     seekLanding = target;
     committed = target;
     toggleClass(el, 'seeking', false);
-    preview.end();
+    // Paused, the target's thumbnail and time stay up until Play or the next seek.
+    if (paused && !resume) toggleClass(el, 'held', true);
+    else preview.end();
     showOsd();
     position = target;
     try {
@@ -746,17 +749,16 @@ export function PlayerScreen(initial, { offset = null } = {}) {
         await player.seek(target);
         toggleClass(spinner, 'on', false);
         seekLanding = null;
-        // A seek resumes playback, unless pause was pressed while it was pending.
-        if (paused && !pauseTouched) togglePause();
+        if (resume && paused) togglePause();
       } else {
-        await open(target, { stayPaused: paused && pauseTouched });
+        await open(target, { stayPaused: paused && !resume });
         seekLanding = null;
       }
     } catch (e) {
       seekLanding = null;
       warn('seek failed, reopening', e.message);
       stale = true;
-      open(target, { stayPaused: paused && pauseTouched }).catch(err => failed(err.message));
+      open(target, { stayPaused: paused && !resume }).catch(err => failed(err.message));
     }
   }
 
@@ -764,6 +766,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearTimeout(seekTimer);
     seekTarget = null;
     toggleClass(el, 'seeking', false);
+    toggleClass(el, 'held', false);
     preview.end();
     renderProgress(position);
     showOsd();
@@ -1133,8 +1136,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
           else if (el.classList.contains('osd-on') || paused) togglePause();
           else showOsd();
           return true;
-        case 'playpause': if (seekTarget != null) commitSeek(); else togglePause(); return true;
-        case 'play': if (paused) togglePause(); return true;
+        case 'playpause': if (seekTarget != null) commitSeek(paused); else togglePause(); return true;
+        case 'play': if (seekTarget != null) commitSeek(true); else if (paused) togglePause(); return true;
         case 'pause': if (!paused) togglePause(); return true;
         case 'left': case 'rw': seekBy(-1); return true;
         case 'right': case 'ff': seekBy(1); return true;
