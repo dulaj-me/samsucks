@@ -36,6 +36,19 @@
   font: 560 23px/44px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .seeking .osd-seek { display: block; }
+/* The seek target's thumbnail, 12 px above the pill. Laid out only while it holds a frame of the pending seek. */
+.osd-preview {
+  display: none; position: absolute; left: 0; bottom: 86px; width: 400px;
+  border-radius: var(--r-tile); background: var(--ink); box-shadow: var(--float); will-change: transform;
+}
+.seeking .osd-preview.on { display: block; }
+/* Stretched to the box, which has the file's display aspect: that also unsqueezes anamorphic frames. */
+.osd-preview img { display: block; width: 100%; height: 100%; border-radius: inherit; }
+/* Drawn over the frame, so a dark one keeps its edge. */
+.osd-preview::after {
+  content: ''; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  border-radius: inherit; box-shadow: inset 0 0 0 2px var(--hair);
+}
 /* The bottom scrim is about half dark here; a static shadow keeps the times legible on bright frames. */
 .osd-times {
   position: absolute; left: 96px; top: 900px; width: 1728px; display: flex; justify-content: space-between;

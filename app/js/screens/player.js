@@ -14,6 +14,7 @@ import { log, warn, error } from '../util/log.js';
 import { request } from '../plex/client.js';
 import { parseSubtitles, CueTrack } from '../player/subtitles.js';
 import { createImageSubs } from '../player/imagesubs.js';
+import { createSeekPreview } from '../player/seekpreview.js';
 import { load as loadImage } from '../ui/images.js';
 import * as store from '../util/store.js';
 import { Menu } from '../ui/menu.js';
@@ -172,6 +173,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   const barFill = h('div', 'osd-fill', bar);
   const knob = h('div', 'osd-knob', bar);
   const seekLabel = h('div', 'osd-seek', knob);
+  const preview = createSeekPreview(bar);
   const times = h('div', 'osd-times', osd);
   const tNow = h('span', 'osd-now', times);
   const tInfo = h('span', 'osd-info', times);
@@ -310,8 +312,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   function renderProgress(ms) {
     const p = duration ? Math.max(0, Math.min(1, ms / duration)) : 0;
+    const x = Math.round(p * 1728);
     setTransform(barFill, 'scaleX(' + p.toFixed(4) + ')');
-    setTransform(knob, 'translateX(' + Math.round(p * 1728) + 'px)');
+    setTransform(knob, 'translateX(' + x + 'px)');
     const now = Date.now();
     if (now - lastText > 900 || seekTarget != null) {
       lastText = now;
@@ -324,6 +327,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       const mm = ends.getMinutes();
       setText(tInfo, 'Ends at ' + hh + ':' + (mm < 10 ? '0' : '') + mm + ' ' + ampm);
     }
+    return x;
   }
 
   // from: the zone to focus when this reveals a hidden OSD.
@@ -619,6 +623,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       media = (item.Media || [])[0];
       part = media && media.Part && media.Part[0];
       if (!part) throw new Error('No playable media');
+      preview.setMedia(media, part);
       const audios = streamsOf(part, 2);
       audioStream = audios.find(s => s.selected) || audios[0] || null;
       subStream = preferredSubtitle(part, media);
@@ -713,7 +718,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     seekTarget = Math.max(0, Math.min(duration - 3000, from + dir * step));
     toggleClass(el, 'seeking', true);
     setText(seekLabel, clock(seekTarget));
-    renderProgress(seekTarget);
+    preview.seek(seekTarget, renderProgress(seekTarget));
     showOsd(true);
     if (!fixed) setZone('bar');
     clearTimeout(seekTimer);
@@ -730,6 +735,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     seekLanding = target;
     committed = target;
     toggleClass(el, 'seeking', false);
+    preview.end();
     showOsd();
     position = target;
     try {
@@ -758,6 +764,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearTimeout(seekTimer);
     seekTarget = null;
     toggleClass(el, 'seeking', false);
+    preview.end();
     renderProgress(position);
     showOsd();
   }
@@ -805,6 +812,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     started = false;
     clearTimeout(seekTimer);
     seekTarget = null;
+    preview.end();
     player.close();
     images.stop();
     position = duration;
@@ -916,6 +924,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     // A seek still waiting to commit would reopen the closed player and end it twice.
     clearTimeout(seekTimer);
     seekTarget = null;
+    preview.end();
     position = duration;
     stopTimeline();
     player.close();
@@ -1049,6 +1058,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearInterval(upnextTimer);
     clearInterval(cueTimer);
     images.stop();
+    preview.destroy();
     player.destroy();
     if (mode === 'hls') session.server.stopTranscode(playSession);
     document.documentElement.classList.remove('playing');

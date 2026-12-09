@@ -598,6 +598,7 @@ When the nav takes focus, the row's focus card and peek fade out over its tiles,
 - Two static scrims shipped as small stretched images: top 260 px (`veil` base, 72 percent to clear), bottom 420 px (clear to 90 percent).
 - Show logo at x 96, y 64, at most 320x96, with the episode line under it (560 25px `soft`).
 - Scrub at y 872 from x 96 to 1824: 8 px, radius 4, `rail` groove, buffered at 34 percent, played fill in Lamplight scaled on X, 28 px knob moved by `translateX`. Times at y 900, controls at y 948. Skip intro sits right at y 760. Up-next card at the bottom right, 520 wide, radius 20.
+- Seek preview, while a seek is pending and the file has preview thumbnails: 400 wide, height from the file's display aspect (clamped to 1.33 to 2.4, 1.78 when unknown: 225 for 16:9, 301 for 4:3, 170 for 2.35). Bottom edge 12 px above the seek pill (y 794); centred on the knob, clamped to x 96 to 1824. Radius 14 (`r-tile`), `ink` behind, a 2 px `hair` edge drawn over the frame, `float` shadow. Moved by `translateX`; laid out only while it holds a frame of the pending seek.
 
 ### Brand mark, wordmark and V1 assets
 
