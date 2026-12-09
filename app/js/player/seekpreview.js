@@ -1,6 +1,7 @@
 // The picture above the seek pill: the server's preview thumbnail (BIF) for the pending seek's
 // target, one small JPEG per frame. One request at a time, the newest target next, so a held
-// key reads as a flipbook and never piles up requests. Parts without thumbnails send nothing.
+// key reads as a flipbook and never piles up requests. The first frame is the probe: Part.indexes
+// lags an externally made BIF until PMS re-reads the file, so it can't gate this.
 import { session } from '../session.js';
 import { h, setTransform, toggleClass } from '../util/dom.js';
 import { log } from '../util/log.js';
@@ -18,20 +19,22 @@ export function createSeekPreview(bar) {
   let want = null;       // the newest target of the pending seek, in ms
   let wantAt = 0;        // when that target was pressed
   let tried = null;      // the target last requested in this seek
+  let shown = false;     // a frame has loaded for this file
+  let off = false;       // the first frame failed: this file has no thumbnails
   let requests = 0;
   let failures = 0;
   let waits = [];        // ms from a press to its picture, per frame shown
 
   // Height comes from the display aspect, so the box never resizes once a frame lands.
   function setMedia(media, part) {
-    partId = part && part.indexes ? part.id : null;
+    partId = part ? part.id : null;
     const aspect = Math.max(1.33, Math.min(2.4, Number(media && media.aspectRatio) || 1.78));
     box.style.height = Math.round(WIDTH / aspect) + 'px';
   }
 
   // knobX: the knob's centre on the bar, 0 to BAR.
   function seek(ms, knobX) {
-    if (partId == null) return;
+    if (partId == null || off) return;
     setTransform(box, 'translateX(' + Math.max(0, Math.min(BAR - WIDTH, knobX - WIDTH / 2)) + 'px)');
     want = Math.round(ms);
     wantAt = performance.now();
@@ -39,7 +42,7 @@ export function createSeekPreview(bar) {
   }
 
   function pump() {
-    if (busy || want == null || want === tried) return;
+    if (off || busy || want == null || want === tried) return;
     const mine = seq;
     const at = tried = want;
     const pressed = wantAt;
@@ -53,6 +56,9 @@ export function createSeekPreview(bar) {
     function landed(ok) {
       busy = false;
       if (!alive) return;
+      // What the probe says about the file holds even when its seek has already ended.
+      if (ok) shown = true;
+      else if (!shown) off = true;
       if (mine === seq) {
         if (ok) {
           box.replaceChild(next, img);
