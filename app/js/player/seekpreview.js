@@ -8,6 +8,9 @@ import { log } from '../util/log.js';
 
 const WIDTH = 400;
 const BAR = 1728;
+// PMS answers with the frame at or before the offset. Asking half an interval later gets the
+// nearest frame instead; 2500 matches the 5 s interval our BIF generator writes.
+const NEAREST = 2500;
 
 export function createSeekPreview(bar) {
   const box = h('div', 'osd-preview', bar);
@@ -48,7 +51,7 @@ export function createSeekPreview(bar) {
     const pressed = wantAt;
     const next = new Image();
     // Never the bare /indexes path: PMS answers it with the whole media file.
-    next.src = session.server.url('/library/parts/' + partId + '/indexes/sd/' + at);
+    next.src = session.server.url('/library/parts/' + partId + '/indexes/sd/' + (at + NEAREST));
     busy = true;
     requests++;
     next.decode().then(() => landed(true), () => landed(false));
