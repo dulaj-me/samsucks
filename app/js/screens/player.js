@@ -14,6 +14,7 @@ import { log, warn, error } from '../util/log.js';
 import { request } from '../plex/client.js';
 import { parseSubtitles, CueTrack } from '../player/subtitles.js';
 import { createImageSubs } from '../player/imagesubs.js';
+import { createSeekPreview } from '../player/seekpreview.js';
 import { load as loadImage } from '../ui/images.js';
 import * as store from '../util/store.js';
 import { Menu } from '../ui/menu.js';
@@ -172,6 +173,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   const barFill = h('div', 'osd-fill', bar);
   const knob = h('div', 'osd-knob', bar);
   const seekLabel = h('div', 'osd-seek', knob);
+  const preview = createSeekPreview(bar);
   const times = h('div', 'osd-times', osd);
   const tNow = h('span', 'osd-now', times);
   const tInfo = h('span', 'osd-info', times);
@@ -205,8 +207,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // The last committed target. A seek lands on the keyframe before it, so a step from where it
   // landed could fall short of the next keyframe and land in the same place again.
   let committed = null;
-  // Play/pause was pressed while a seek was pending, so its commit keeps that state.
-  let pauseTouched = false;
   let osdTimer = 0;
   let timelineTimer = 0;
   let subTimer = 0;
@@ -310,8 +310,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   function renderProgress(ms) {
     const p = duration ? Math.max(0, Math.min(1, ms / duration)) : 0;
+    const x = Math.round(p * 1728);
     setTransform(barFill, 'scaleX(' + p.toFixed(4) + ')');
-    setTransform(knob, 'translateX(' + Math.round(p * 1728) + 'px)');
+    setTransform(knob, 'translateX(' + x + 'px)');
     const now = Date.now();
     if (now - lastText > 900 || seekTarget != null) {
       lastText = now;
@@ -324,6 +325,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       const mm = ends.getMinutes();
       setText(tInfo, 'Ends at ' + hh + ':' + (mm < 10 ? '0' : '') + mm + ' ' + ampm);
     }
+    return x;
   }
 
   // from: the zone to focus when this reveals a hidden OSD.
@@ -353,6 +355,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function setPaused(p) {
     paused = p;
     toggleClass(el, 'paused', p);
+    if (!p) {
+      toggleClass(el, 'held', false);
+      if (seekTarget == null) preview.end();
+    }
     if (playBtn._paused === p) return;
     playBtn._paused = p;
     playBtn.innerHTML = p ? icons.play : icons.pause;
@@ -619,6 +625,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       media = (item.Media || [])[0];
       part = media && media.Part && media.Part[0];
       if (!part) throw new Error('No playable media');
+      preview.setMedia(media, part);
       const audios = streamsOf(part, 2);
       audioStream = audios.find(s => s.selected) || audios[0] || null;
       subStream = preferredSubtitle(part, media);
@@ -685,7 +692,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   function togglePause() {
     if (!started) return;
-    if (seekTarget != null || seekLanding != null) pauseTouched = true;
     if (paused) {
       setPaused(false);
       showOsd();
@@ -703,7 +709,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // fixed: a 10s pill's step, which leaves focus on the pill. Arrows speed up and focus the bar.
   function seekBy(dir, fixed) {
     if (!started && seekLanding == null) return;
-    if (seekTarget == null && seekLanding == null) pauseTouched = false;
     const now = Date.now();
     seekCount = now - lastSeekAt < 700 ? seekCount + 1 : 0;
     lastSeekAt = now;
@@ -713,23 +718,27 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     seekTarget = Math.max(0, Math.min(duration - 3000, from + dir * step));
     toggleClass(el, 'seeking', true);
     setText(seekLabel, clock(seekTarget));
-    renderProgress(seekTarget);
+    preview.seek(seekTarget, renderProgress(seekTarget));
     showOsd(true);
     if (!fixed) setZone('bar');
     clearTimeout(seekTimer);
     seekTimer = setTimeout(commitSeek, SEEK_COMMIT_MS);
   }
 
-  async function commitSeek() {
+  // A seek keeps the play state. resume: Play was pressed while it was pending.
+  async function commitSeek(resume = false) {
     clearTimeout(seekTimer);
     if (seekTarget == null) return;
     // One seek at a time: a newer target waits for the one in flight to land.
-    if (seekLanding != null) { seekTimer = setTimeout(commitSeek, SEEK_COMMIT_MS); return; }
+    if (seekLanding != null) { seekTimer = setTimeout(() => commitSeek(resume), SEEK_COMMIT_MS); return; }
     const target = seekTarget;
     seekTarget = null;
     seekLanding = target;
     committed = target;
     toggleClass(el, 'seeking', false);
+    // Paused, the target's thumbnail and time stay up until Play or the next seek.
+    if (paused && !resume) toggleClass(el, 'held', true);
+    else preview.end();
     showOsd();
     position = target;
     try {
@@ -740,17 +749,16 @@ export function PlayerScreen(initial, { offset = null } = {}) {
         await player.seek(target);
         toggleClass(spinner, 'on', false);
         seekLanding = null;
-        // A seek resumes playback, unless pause was pressed while it was pending.
-        if (paused && !pauseTouched) togglePause();
+        if (resume && paused) togglePause();
       } else {
-        await open(target, { stayPaused: paused && pauseTouched });
+        await open(target, { stayPaused: paused && !resume });
         seekLanding = null;
       }
     } catch (e) {
       seekLanding = null;
       warn('seek failed, reopening', e.message);
       stale = true;
-      open(target, { stayPaused: paused && pauseTouched }).catch(err => failed(err.message));
+      open(target, { stayPaused: paused && !resume }).catch(err => failed(err.message));
     }
   }
 
@@ -758,6 +766,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearTimeout(seekTimer);
     seekTarget = null;
     toggleClass(el, 'seeking', false);
+    toggleClass(el, 'held', false);
+    preview.end();
     renderProgress(position);
     showOsd();
   }
@@ -805,6 +815,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     started = false;
     clearTimeout(seekTimer);
     seekTarget = null;
+    preview.end();
     player.close();
     images.stop();
     position = duration;
@@ -916,6 +927,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     // A seek still waiting to commit would reopen the closed player and end it twice.
     clearTimeout(seekTimer);
     seekTarget = null;
+    preview.end();
     position = duration;
     stopTimeline();
     player.close();
@@ -1049,6 +1061,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearInterval(upnextTimer);
     clearInterval(cueTimer);
     images.stop();
+    preview.destroy();
     player.destroy();
     if (mode === 'hls') session.server.stopTranscode(playSession);
     document.documentElement.classList.remove('playing');
@@ -1123,8 +1136,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
           else if (el.classList.contains('osd-on') || paused) togglePause();
           else showOsd();
           return true;
-        case 'playpause': if (seekTarget != null) commitSeek(); else togglePause(); return true;
-        case 'play': if (paused) togglePause(); return true;
+        case 'playpause': if (seekTarget != null) commitSeek(paused); else togglePause(); return true;
+        case 'play': if (seekTarget != null) commitSeek(true); else if (paused) togglePause(); return true;
         case 'pause': if (!paused) togglePause(); return true;
         case 'left': case 'rw': seekBy(-1); return true;
         case 'right': case 'ff': seekBy(1); return true;
