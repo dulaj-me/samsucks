@@ -36,6 +36,7 @@ const TIMELINE_MS = 10000;
 const RECOVER_GAP_MS = 60000;
 // PMS's terminationCode for its "Terminate Sessions Paused for Longer Than" limit.
 const PAUSED_TOO_LONG = 2008;
+const SYNC_RETRY_MS = 1000;
 const UPNEXT_ART_W = 480;
 const UPNEXT_ART_H = 270;
 const PLAY = 1; // the play/pause button's place in the controls
@@ -209,6 +210,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let committed = null;
   let osdTimer = 0;
   let timelineTimer = 0;
+  let inSession = false;    // PMS has a session of this player that hasn't reported stopped
   let subTimer = 0;
   // AVPlay sends a text cue once, at its start, so it must stay up through a pause: it is
   // hidden by playback time, never wall-clock time.
@@ -236,6 +238,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // The connection or the server's session is gone: the next play or seek reopens.
   let stale = false;
   let recoveredAt = 0;
+  // Set from the app hiding until comeBack() is done, a new token each time. Another device may
+  // move this title on meanwhile, so nothing is reported while it is set.
+  let away = null;
+  let sent = [0];           // every position this player reported, after the one it found
+  let watchedFrom = 0;      // PMS counts the title as watched from here on
   // Focus inside the OSD: the seek bar, or the button row under it.
   let zone = 'bar';
   let btnIndex = 0;
@@ -268,7 +275,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   const player = createPlayer(stage, {
     onTime(ms) {
-      if (!started || seekLanding != null) return;
+      // Stale, position may already be another device's.
+      if (!started || seekLanding != null || stale) return;
       if (textPending) {
         textPending = false;
         if (!selectTracks()) {
@@ -399,37 +407,112 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // --- Timeline ---------------------------------------------------------
 
   function report(state) {
-    if (!item.ratingKey) return Promise.resolve({});
+    if (!item.ratingKey || away) return Promise.resolve({});
     if (DEV && window.__ss && window.__ss.muteTimeline) return Promise.resolve({});
+    const time = Math.floor(position);
+    sent.push(time);
     return session.server.timeline({
       ratingKey: item.ratingKey,
       key: '/library/metadata/' + item.ratingKey,
       state,
-      time: Math.floor(position),
+      time,
       duration: Math.floor(duration),
       'X-Plex-Session-Identifier': playSession,
     });
   }
 
   function startTimeline() {
+    inSession = true;
     clearInterval(timelineTimer);
     timelineTimer = setInterval(tick, TIMELINE_MS);
   }
 
+  // A paused title may be going on elsewhere, so every paused report checks first. The checks
+  // outlast the session: PMS ends it after a while, and the other device may start later.
   async function tick() {
+    if (away) return;
+    if (paused) {
+      const now = started && await latest();
+      if (!now || !alive || !paused || away || takeOn(now)) return;
+    }
+    heartbeat();
+  }
+
+  async function heartbeat() {
+    if (!inSession) return;
     const { terminationCode, terminationText } = await report(paused ? 'paused' : 'playing');
-    if (!terminationCode || !alive || !timelineTimer || !paused || stale) return;
+    if (!terminationCode || !alive || !inSession || !paused || stale) return;
     log('server ended the paused session:', terminationText);
     stale = true;
-    stopTimeline();
+    endSession();
   }
 
   // PMS answers 503 for the file of a session it terminated until that session reports stopped.
+  function endSession() {
+    if (!inSession) return Promise.resolve({});
+    inSession = false;
+    return report('stopped');
+  }
+
   function stopTimeline() {
-    if (!timelineTimer) return Promise.resolve({});
     clearInterval(timelineTimer);
     timelineTimer = 0;
-    return report('stopped');
+    return endSession();
+  }
+
+  // --- Other devices ----------------------------------------------------
+
+  function latest() {
+    return session.server.metadata(item.ratingKey).catch(() => null);
+  }
+
+  // Back in front: nothing is reported until the server has answered.
+  async function comeBack() {
+    const absence = away;
+    const current = () => alive && !ending && away === absence;
+    while (absence && current()) {
+      // The network can take a few seconds to return after standby.
+      const now = started && await latest();
+      if (!current()) return;
+      if (now) {
+        away = null;
+        if (!takeOn(now)) heartbeat();
+        return;
+      }
+      await new Promise(r => setTimeout(r, SYNC_RETRY_MS));
+    }
+  }
+
+  // now: the title's metadata. item still holds what it was when this player opened it.
+  // True when another device moved the title on and this player follows it.
+  function takeOn(now) {
+    const at = now.viewOffset || 0;
+    if (!at) {
+      const finished = (now.viewCount || 0) > (item.viewCount || 0) && sent[sent.length - 1] < watchedFrom;
+      if (!finished) return false;
+      // Leaving would report the old position as stopped, and PMS would take that as watching again.
+      inSession = false;
+      toast('Finished on another device');
+      exit();
+      return true;
+    }
+    // Any of them, not only the last: a report can get lost or be stored late.
+    if (sent.some(ms => Math.abs(at - ms) < 1000)) return false;
+    log('moved on another device, to', clock(at));
+    clearTimeout(seekTimer);
+    seekTarget = null;
+    toggleClass(el, 'seeking', false);
+    position = committed = at;
+    sent.push(at);
+    endSession();
+    if (!paused) { open(at).catch(e => failed(e.message)); return true; }
+    // As after a paused seek: the thumbnail and time stay up. Play opens the file there.
+    stale = true;
+    toggleClass(el, 'held', true);
+    setText(seekLabel, clock(at));
+    setText(subs, '');
+    preview.seek(at, renderProgress(at));
+    return true;
   }
 
   // --- Opening ----------------------------------------------------------
@@ -622,6 +705,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       const credits = (item.Marker || []).filter(m => m.type === 'credits');
       creditsMarker = credits.find(m => m.final) || credits[credits.length - 1] || null;
       markers = (item.Marker || []).filter(m => m.type === 'intro').concat(creditsMarker || []);
+      // PMS's default rule: 90% or the first credits, whichever comes first.
+      watchedFrom = Math.min(duration * 0.9, ...credits.map(m => m.startTimeOffset));
+      sent = [item.viewOffset || 0];
       media = (item.Media || [])[0];
       part = media && media.Part && media.Part[0];
       if (!part) throw new Error('No playable media');
@@ -674,6 +760,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // same mode. Paused, it waits for Play so nothing reconnects in the background.
   // Other errors still mean the TV can't play the file.
   function recover(msg) {
+    if (stale && paused) return; // Play reopens anyway
     stale = true;
     if (!/CONNECTION|NETWORK|TIMEOUT/.test(msg)) { failed(msg); return; }
     if (Date.now() - recoveredAt < RECOVER_GAP_MS) { showError(msg); return; }
@@ -1074,9 +1161,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       // Autoplay must not open the next episode while another app is in front.
       stopCountdown();
       if (started && !paused) togglePause();
+      away = {};
       player.suspend();
     } else {
       player.restore();
+      comeBack();
     }
   }
 
