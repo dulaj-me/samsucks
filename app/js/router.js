@@ -1,8 +1,9 @@
 // Screen stack. Screens below the top stay in the DOM but hidden, so going
 // back is instant and keeps its scroll/focus state.
 //
-// A screen is { el, onKey(action) -> bool?, onShow?(from), onHide?(), destroy?() }, where from
-// is the screen that was on top before it.
+// A screen is { el, onKey(action) -> bool?, onShow?(from), onHide?(), onWake?(), destroy?() },
+// where from is the screen that was on top before it. onWake is for the app coming back to the
+// front with this screen on top.
 import { setHandler } from './input.js';
 import { exitApp } from './platform/tizen.js';
 import { toast } from './ui/toast.js';
@@ -120,6 +121,11 @@ export function back() {
   destroy(from);
   settle(from, stack[stack.length - 1], color);
   reveal(stack[stack.length - 1], from);
+}
+
+export function wake() {
+  const screen = top();
+  if (screen && screen.onWake) screen.onWake();
 }
 
 export function top() {

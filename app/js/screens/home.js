@@ -457,6 +457,7 @@ export function HomeScreen() {
       // Coming back from playback: progress and Continue Watching changed.
       if (Date.now() - loadedAt > 5000) load();
     },
+    onWake() { if (Date.now() - loadedAt > 5000) load(); },
     onKey(action) {
       if (menu.isOpen) return menu.onKey(action);
       if (zone === 'nav') {

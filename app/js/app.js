@@ -178,6 +178,7 @@ export function boot() {
   onServerFailure(serverFailed);
   initHud(() => (router.top() && router.top().name) || '');
   window.addEventListener('samsucks:restart', start);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) router.wake(); });
   // Dev builds only; release builds don't ship js/dev/.
   if (DEV && DEV_HOST) import('./dev/remote.js').then(m => m.startDevRemote());
   start();
