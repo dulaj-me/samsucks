@@ -199,10 +199,10 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
     if (t) {
       const code = isShowLike() ? ' ' + episodeCode(t) : '';
       if (t.viewOffset) {
-        add(icons.play, 'Resume' + code, () => playItem(t, { offset: t.viewOffset }), timeLeft(t));
+        add(icons.play, 'Resume' + code, () => playItem(t), timeLeft(t));
         add(icons.restart, 'From the start', () => playItem(t, { offset: 0 }));
       } else {
-        add(icons.play, 'Play' + code, () => playItem(t, { offset: 0 }));
+        add(icons.play, 'Play' + code, () => playItem(t));
       }
     }
     const watched = isWatched(item);
@@ -357,7 +357,7 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
     if (!episodes) {
       const row = new Row({
         kind: 'episode', caption: true, items: kids,
-        onSelect: ep => playItem(ep, { offset: ep.viewOffset || 0 }),
+        onSelect: ep => playItem(ep),
       });
       episodesWrap.appendChild(row.el);
       episodes = { row, items: kids };
@@ -400,7 +400,7 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
       if (autoplay) {
         autoplay = false;
         const t = target();
-        if (t) playItem(t, { offset: t.viewOffset || 0 });
+        if (t) playItem(t);
       }
     } catch (e) {
       error('detail load failed', e);
@@ -417,8 +417,8 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
     }
   }
 
-  // After a season or episode of this show was marked. Refreshes in place, unlike
-  // load(), so focus stays on the tile or pill that was marked.
+  // After a season or episode of this show was marked, or the app was away. Refreshes in
+  // place, unlike load(), so focus stays where it is.
   async function refreshChildren() {
     const server = session.server;
     try {
@@ -489,6 +489,10 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
       }
       shown = true;
     },
+    onWake() {
+      if (isShowLike()) refreshChildren();
+      else load();
+    },
     onKey(action) {
       if (menu.isOpen) return menu.onKey(action);
       if (action === 'up') {
@@ -506,7 +510,7 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
         const picked = zone === 'episodes' ? episodes.row.current()
           : zone === 'rows' ? rowlist.current().current() : null;
         const t = picked && picked.ratingKey ? picked : target();
-        if (t) playItem(t, { offset: t.viewOffset || 0 });
+        if (t) playItem(t);
         return true;
       }
       if (zone === 'buttons') {
